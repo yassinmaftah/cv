@@ -59,7 +59,7 @@ label{display:block;font-size:12px;color:var(--mut);margin:8px 0 3px}
 #page{transform-origin:top left}
 #page{width:794px;min-height:1123px;background:#fff;color:#1a1a1a;padding:44px 48px;box-shadow:0 2px 14px rgba(0,0,0,.25);font:12.5px/1.25 Calibri,Arial,sans-serif}
 #page h1{margin:0;font-size:26px;color:var(--cvac)}
-#page .hl{font-size:14px;color:#444;margin-top:2px}
+#page .hl{font-size:18px;font-weight:700;color:#444;margin-top:2px}
 
 /* Contact line */
 #page .ct{font-size:11.5px;color:#333;margin-top:4px;display:flex;flex-wrap:wrap;align-items:center;line-height:1.25}
@@ -75,6 +75,7 @@ label{display:block;font-size:12px;color:var(--mut);margin:8px 0 3px}
 #page h3 .project-count{font-size:.85em;font-weight:700;letter-spacing:0;opacity:.85}
 /* CV Sections & Items */
 #page h3{margin:8px 0 3px;font-size:12.5px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--cvac,#1d2330);border-bottom:1.5px solid var(--cvac,#1d2330);padding-bottom:2px}
+#page h3 ~ h3{margin-top:calc(8px + var(--cv-section-extra,0px))}
 #page .it{position:relative;margin-bottom:4px}
 #page .cert-item{font-size:12px;line-height:1.25;margin-bottom:2px;break-inside:avoid;overflow-wrap:anywhere}
 #page .cert-item .t{font-size:inherit}
@@ -116,7 +117,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
  html,body{margin:0!important;padding:0!important;background:#fff!important;height:auto!important;overflow:visible!important}
  body>header,#left,.tool,#fitStatus,.ctl,.empty{display:none!important}
  #view,#build,#right,#pagebox{display:block!important;width:auto!important;height:auto!important;min-height:0!important;max-height:none!important;margin:0!important;padding:0!important;overflow:visible!important;transform:none!important;background:none!important}
- #page{position:static!important;width:210mm!important;min-height:0!important;height:auto!important;margin:0!important;padding:12mm 14mm!important;transform:none!important;box-shadow:none!important;overflow:visible!important;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ #page{--cv-section-extra:var(--cv-print-section-extra,0px)!important;position:static!important;width:210mm!important;min-height:0!important;height:auto!important;margin:0!important;padding:12mm 14mm!important;transform:none!important;box-shadow:none!important;overflow:visible!important;print-color-adjust:exact;-webkit-print-color-adjust:exact}
  #pagebox[data-overflow="true"] #page{display:none!important}
  #pagebox[data-overflow="true"] #printWarning{display:block;padding:15mm;font:12pt Arial,sans-serif;color:#111}
 }
@@ -675,7 +676,7 @@ function page(){
  if(p.linkedin) ct.push(`<a class="ct-item" href="${esc(url(p.linkedin))}" target="_blank" rel="noopener">${ICONS.linkedin}<span>${esc(extractUser(p.linkedin))}</span></a>`);
 
  const headline=tVal(c.headline,l)||tVal(p.headline,l);
- let h=`<div class="top"><div><h1>${esc(p.name)}</h1><div class="hl">${esc(headline)}</div><div class="ct">${ct.join('<span class="ct-sep">|</span>')}</div></div>${c.photo&&p.photo?`<img src="${p.photo}" alt="">`:''}</div>`;
+ let h=`<div class="top"><div><h1>${esc(headline||p.name)}</h1>${headline?`<div class="hl">${esc(p.name)}</div>`:''}<div class="ct">${ct.join('<span class="ct-sep">|</span>')}</div></div>${c.photo&&p.photo?`<img src="${p.photo}" alt="">`:''}</div>`;
 
  let any=false;
  TYPES.forEach(([t,typeLabel])=>{
@@ -720,20 +721,42 @@ function page(){
  fit();
 }
 
-// Keep the original preview and print typography. Measure at the exact original
-// A4 print width and padding, and reject overflow rather than scaling the PDF.
-function measureFit(){
- const pg=$('#page'),b=$('#pagebox');
- if(!pg||!b)return false;
+// Measure natural content first, then use spare vertical space only between
+// existing sections. Measure preview and A4 print independently so their
+// original margins and widths stay unchanged.
+function measureSectionSpacing(pg,width,padding,limit){
  const sample=pg.cloneNode(true);
  sample.setAttribute('data-measure','');
  sample.setAttribute('aria-hidden','true');
- sample.style.cssText='position:absolute!important;display:block!important;left:-20000px!important;top:0!important;transform:none!important;box-shadow:none!important;width:210mm!important;min-height:0!important;height:auto!important;margin:0!important;padding:12mm 14mm!important;overflow:visible!important;visibility:hidden!important;';
+ sample.style.cssText='position:absolute!important;display:block!important;left:-20000px!important;top:0!important;transform:none!important;box-shadow:none!important;width:'+width+'!important;min-height:0!important;height:auto!important;margin:0!important;padding:'+padding+'!important;overflow:visible!important;visibility:hidden!important;';
+ sample.style.setProperty('--cv-section-extra','0px','important');
  document.body.appendChild(sample);
- const height=sample.getBoundingClientRect().height;
- sample.remove();
+ try{
+  const height=sample.getBoundingClientRect().height;
+  const fits=height>0&&height<=limit;
+  const gaps=Math.max(0,sample.querySelectorAll('h3').length-1);
+  let extra=0;
+  if(fits&&gaps){
+   // Each subsequent heading receives the same extra margin. Verify the
+   // resulting height rather than assuming rounding or margin collapse.
+   let low=0,high=Math.floor((limit-height)/gaps);
+   while(low<high){
+    const mid=Math.ceil((low+high)/2);
+    sample.style.setProperty('--cv-section-extra',mid+'px','important');
+    if(sample.getBoundingClientRect().height<=limit)low=mid;
+    else high=mid-1;
+   }
+   extra=low;
+  }
+  return {height,fits,extra};
+ }finally{sample.remove()}
+}
+function measureFit(){
+ const pg=$('#page'),b=$('#pagebox');
+ if(!pg||!b)return false;
  const limit=(297-3)*96/25.4;
- const fits=height>0&&height<=limit;
+ const {height,fits,extra}=measureSectionSpacing(pg,'210mm','12mm 14mm',limit);
+ pg.style.setProperty('--cv-print-section-extra',extra+'px');
  b.dataset.overflow=String(!fits);
  const pdf=$('#pdf'),status=$('#fitStatus');
  if(pdf)pdf.disabled=!fits;
@@ -747,6 +770,8 @@ function fit(){
  const b=$('#pagebox'),pg=$('#page'),right=$('#right');
  if(!b||!pg||!right)return;
  pg.style.transform='none';
+ const preview=measureSectionSpacing(pg,'794px','44px 48px',1123);
+ pg.style.setProperty('--cv-section-extra',preview.extra+'px');
  const k=Math.min(1,Math.max(1,right.clientWidth-24)/pg.offsetWidth);
  b.style.width=pg.offsetWidth*k+'px';
  b.style.height=pg.offsetHeight*k+'px';
